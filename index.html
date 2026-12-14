@@ -281,11 +281,23 @@ function setState(patch) {
 // ── SUPABASE ───────────────────────────────────────────────────────────────
 async function loadAll() {
   setState({laden: true});
+  // Alle Zeilen seitenweise laden (Supabase liefert pro Abfrage max. 1000)
+  async function ladeAlle(tabelle, order) {
+    let alleZeilen = [];
+    const seite = 1000;
+    for (let von = 0; von < 100000; von += seite) {
+      const teil = await supabase(tabelle, "GET", null, "?order=" + order + "&limit=" + seite + "&offset=" + von);
+      if (!Array.isArray(teil)) return alleZeilen.length ? alleZeilen : null;
+      alleZeilen = alleZeilen.concat(teil);
+      if (teil.length < seite) break;
+    }
+    return alleZeilen;
+  }
   const [a, k, s, g] = await Promise.all([
-    supabase("anfragen","GET",null,"?order=erstellt_am.desc"),
-    supabase("kalender","GET",null,"?order=datum.asc"),
-    supabase("stornos","GET",null,"?order=storniert_am.desc"),
-    supabase("guides","GET",null,"?order=name.asc"),
+    ladeAlle("anfragen","erstellt_am.desc"),
+    ladeAlle("kalender","datum.asc"),
+    ladeAlle("stornos","storniert_am.desc"),
+    ladeAlle("guides","name.asc"),
   ]);
   const alle = a || [];
   setState({

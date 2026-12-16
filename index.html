@@ -623,6 +623,11 @@ function renderAdmin() {
     </div>
   </div>
   <div class="section">
+    <div style="font-weight:700;font-size:16px;color:#1C1917;margin-bottom:8px">🧹 Alte Führungen aufräumen</div>
+    <p style="font-size:13px;color:#78716C;margin-bottom:14px">Löscht alle Führungen aus Vorjahren (Kalender und erledigte Anfragen), damit der Speicher klein bleibt. Führungen aus ${new Date().getFullYear()} bleiben immer erhalten. Möglich ab 1. März ${new Date().getFullYear()}. Vorher wird automatisch eine Excel-Sicherung heruntergeladen.</p>
+    <button id="delVorjahr" style="width:100%;padding:11px;background:#FEE2E2;color:#DC2626;border:1px solid #FCA5A5;border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit">🧹 Führungen vor ${new Date().getFullYear()} löschen</button>
+  </div>
+  <div class="section">
     <div style="font-weight:700;font-size:16px;color:#1C1917;margin-bottom:14px">👤 Tourguides (${STATE.guides.length})</div>
     ${STATE.guides.map(g=>`
     <div style="background:#F7F5F0;border-radius:10px;padding:12px 14px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between">
@@ -956,6 +961,54 @@ function bindAdmin() {
     for (const s of STATE.stornos) await supabase("stornos","DELETE",null,"?id=eq."+s.id);
     await loadAll(); showAdminMsg("✓ Alle Stornos gelöscht!");
   });
+  const dVorjahr = document.getElementById("delVorjahr");
+  if (dVorjahr) dVorjahr.addEventListener("click", async () => {
+    if (STATE.rolle !== "admin") return; // nur Admin
+    const jetzt = new Date();
+    const jahr = jetzt.getFullYear();
+    // Nur ab 1. März des laufenden Jahres erlaubt (Monat 2 = März)
+    if (jetzt.getMonth() < 2) {
+      alert("Das Aufräumen ist erst ab dem 1. März " + jahr + " möglich.");
+      return;
+    }
+    const grenze = jahr + "-01-01"; // alles davor gilt als Vorjahr; das laufende Jahr wird nie berührt
+    const kalAlt = await supabase("kalender","GET",null,"?datum=lt."+grenze+"&order=datum.asc&limit=1000");
+    const anfAlt = await supabase("anfragen","GET",null,"?datum=lt."+grenze+"&status=in.(bestaetigt_final,storniert)&order=datum.asc&limit=1000");
+    if (!Array.isArray(kalAlt) || !Array.isArray(anfAlt)) {
+      alert("Die alten Einträge konnten nicht geladen werden. Es wurde nichts gelöscht.");
+      return;
+    }
+    if (kalAlt.length >= 1000 || anfAlt.length >= 1000) {
+      alert("Zu viele Einträge für einen Durchgang. Es wurde nichts gelöscht. Bitte melden.");
+      return;
+    }
+    if (kalAlt.length + anfAlt.length === 0) {
+      showAdminMsg("Keine Führungen vor " + jahr + " vorhanden.");
+      return;
+    }
+    if (!confirm("Es werden gelöscht:\n• " + kalAlt.length + " Kalender-Einträge\n• " + anfAlt.length + " erledigte Anfragen\n\nalle mit Datum vor dem 1.1." + jahr + ".\nFührungen aus " + jahr + " bleiben erhalten.\n\nZuerst wird eine Excel-Sicherung heruntergeladen. Fortfahren?")) return;
+    // Sicherung als CSV
+    const zeilen = [];
+    kalAlt.forEach(k => zeilen.push({datum:k.datum, uhrzeit:k.uhrzeit, status:(k.status==="storniert"?"Storniert":"Bestätigt"), gast:k.gast_name, pax:k.pax, sprache:k.sprache, guide:k.guide_name}));
+    anfAlt.forEach(a => zeilen.push({datum:a.datum, uhrzeit:a.uhrzeit, status:(a.status==="storniert"?"Storniert (Anfrage)":"Anfrage bestätigt"), gast:a.gast_name, pax:a.pax, sprache:a.sprache, guide:(a.guide_names&&a.guide_names.length)?a.guide_names.join(", "):""}));
+    zeilen.sort((x,y) => new Date(x.datum) - new Date(y.datum));
+    const q = v => '"' + String(v==null?"":v).replace(/"/g,'""') + '"';
+    const csv = "﻿Datum;Uhrzeit;Status;Gast / Firma;Personen;Sprache;Guide(s)\n" + zeilen.map(r =>
+      [q(r.datum ? new Date(r.datum).toLocaleDateString("de-DE") : "–"), q(r.uhrzeit), q(r.status), q(r.gast), q(r.pax), q(r.sprache==="E"?"Englisch":"Deutsch"), q(r.guide)].join(";")).join("\n");
+    const blob = new Blob([csv], {type:"text/csv;charset=utf-8;"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "Sicherung_Fuehrungen_vor_" + jahr + ".csv";
+    link.click();
+    URL.revokeObjectURL(url);
+    if (!confirm("Die Sicherung wurde heruntergeladen (Ordner Downloads).\n\nJetzt " + (kalAlt.length + anfAlt.length) + " Einträge endgültig löschen?")) return;
+    const r1 = await supabase("kalender","DELETE",null,"?datum=lt."+grenze);
+    const r2 = await supabase("anfragen","DELETE",null,"?datum=lt."+grenze+"&status=in.(bestaetigt_final,storniert)");
+    await loadAll();
+    if (!Array.isArray(r1) || !Array.isArray(r2)) { showAdminMsg("⚠️ Beim Löschen ist ein Fehler aufgetreten. Bitte prüfen."); return; }
+    showAdminMsg("✓ " + (r1.length + r2.length) + " alte Einträge gelöscht. " + jahr + " ist unverändert.");
+  });
   if (addG) addG.addEventListener("click", async () => {
     const name = document.getElementById("nGname").value;
     if (!name) return;
@@ -1080,7 +1133,13 @@ function bindModal() {
       erstellt_am: m.data.erstellt_am || new Date().toISOString(),
       bestaetigt_am: new Date().toISOString()
     };
-    await supabase("kalender","POST",kalData);
+    const kalRes = await supabase("kalender","POST",kalData);
+    if (!Array.isArray(kalRes) || kalRes.length === 0) {
+      // Speichern im Kalender fehlgeschlagen: Anfrage NICHT als bestätigt markieren
+      const fehler = (kalRes && (kalRes.message || kalRes.hint)) ? (kalRes.message || kalRes.hint) : "keine Antwort von der Datenbank";
+      alert("Der Kalender-Eintrag konnte NICHT gespeichert werden. Die Anfrage bleibt unverändert unter 'Warten auf Gast'.\n\nFehler: " + fehler);
+      return;
+    }
     // Anfrage als bestaetigt markieren - NICHT löschen
     await supabase("anfragen","PATCH",{status:"bestaetigt_final"},"?id=eq."+m.data.id);
     await emailBestaetigung(kalData);

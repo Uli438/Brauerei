@@ -696,16 +696,21 @@ function renderModal() {
     </div>
     ${irow("👥","Pax",b.pax)}${irow("🌐","Sprache",b.sprache==="E"?"🇬🇧 Englisch":"🇩🇪 Deutsch")}${irow("👤","Guide(s)",(b.guide_names&&b.guide_names.length>0)?b.guide_names.join(", "):"–")}
     <div style="height:14px"></div>
-    <div class="field"><label class="lbl">GUIDE(S) ÄNDERN</label>
-      <select id="bGuide" class="inp" style="appearance:none">
-        <option value="">— Guide wählen —</option>
-        ${STATE.guides.map(g=>`<option value="${g.name}" ${(m.data.guide_names&&m.data.guide_names[0])===g.name?"selected":""}>${g.name}</option>`).join("")}
-      </select>
+    <div class="field"><label class="lbl">GUIDE(S) ÄNDERN – Häkchen = macht die Führung</label>
+      <div style="background:#F7F5F0;border:1.5px solid #E8E4DC;border-radius:10px;padding:8px 12px">
+        ${(() => {
+          const zugesagt = (m.data.guide_names||[]);
+          const namen = STATE.guides.map(g=>g.name);
+          zugesagt.forEach(n => { if (!namen.includes(n)) namen.push(n); });
+          return namen.map(n=>`<label style="display:flex;align-items:center;gap:10px;padding:7px 0;font-size:14px;color:#1C1917;cursor:pointer"><input type="checkbox" class="bGuideCb" value="${n.replace(/"/g,"&quot;")}" ${zugesagt.includes(n)?"checked":""} style="width:18px;height:18px"/>${n}</label>`).join("");
+        })()}
+      </div>
     </div>
     <div class="field"><label class="lbl">DATUM ANPASSEN</label><input id="bDat" type="date" value="${m.edit.datum}" class="inp"/></div>
     <div class="field"><label class="lbl">UHRZEIT ANPASSEN</label><input id="bUhr" type="time" value="${m.edit.uhrzeit}" class="inp"/></div>
     <div class="field"><label class="lbl">PAX ANPASSEN</label><input id="bPax" type="number" value="${m.edit.pax}" class="inp"/></div>
-    <div style="display:flex;gap:10px;margin-top:8px">
+    <button id="mBestSave" class="btn-blue" style="width:100%;margin-top:8px">💾 Änderung speichern</button>
+    <div style="display:flex;gap:10px;margin-top:10px">
       <button id="mBestaetigen" class="btn-green" style="flex:1">✓ Gast bestätigt → Kalender</button>
       <button id="mStornoB" class="btn-outline" style="flex:1">✕ Storno</button>
     </div>`;
@@ -1109,15 +1114,8 @@ function bindModal() {
       uhrzeit: document.getElementById("bUhr").value,
       pax: parseInt(document.getElementById("bPax").value),
     };
-    const guideGeaendert = document.getElementById("bGuide");
-    // Alle zugesagten Guides behalten - dropdown nur als Ergänzung
-    let alleGuides = [...(m.data.guide_names||[])];
-    if (guideGeaendert && guideGeaendert.value && !alleGuides.includes(guideGeaendert.value)) {
-      alleGuides.push(guideGeaendert.value);
-    }
-    if (alleGuides.length === 0 && guideGeaendert && guideGeaendert.value) {
-      alleGuides = [guideGeaendert.value];
-    }
+    // Guides = alle angehakten
+    const alleGuides = Array.from(document.querySelectorAll(".bGuideCb")).filter(c=>c.checked).map(c=>c.value);
     const guideNameNeu = alleGuides.join(", ");
     const kalData = {
       gast_name: m.data.gast_name,
@@ -1143,6 +1141,27 @@ function bindModal() {
     // Anfrage als bestaetigt markieren - NICHT löschen
     await supabase("anfragen","PATCH",{status:"bestaetigt_final"},"?id=eq."+m.data.id);
     await emailBestaetigung(kalData);
+    await loadAll(); setState({modal:null});
+  });
+  // Änderung speichern (ohne den Gast zu bestätigen)
+  const mBestSave = document.getElementById("mBestSave");
+  if (mBestSave) mBestSave.addEventListener("click", async () => {
+    const guides = Array.from(document.querySelectorAll(".bGuideCb")).filter(c=>c.checked).map(c=>c.value);
+    const patch = { guide_names: guides };
+    const d = document.getElementById("bDat").value;
+    const u = document.getElementById("bUhr").value;
+    const p = parseInt(document.getElementById("bPax").value);
+    if (d) patch.datum = d;
+    if (u) patch.uhrzeit = u;
+    if (p) patch.pax = p;
+    mBestSave.disabled = true;
+    const res = await supabase("anfragen","PATCH",patch,"?id=eq."+m.data.id);
+    if (!Array.isArray(res) || res.length === 0) {
+      mBestSave.disabled = false;
+      const fehler = (res && (res.message || res.hint)) ? (res.message || res.hint) : "keine Antwort von der Datenbank";
+      alert("Die Änderung konnte NICHT gespeichert werden.\n\nFehler: " + fehler);
+      return;
+    }
     await loadAll(); setState({modal:null});
   });
   const mSB = document.getElementById("mStornoB");
